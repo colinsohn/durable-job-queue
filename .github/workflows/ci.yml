@@ -47,40 +47,12 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq postgresql-client
 
-      - name: Check Go formatting and vet
+      - name: Run fail-closed release acceptance including container build
+        run: python3 -B tests/verify_release.py --output "$RUNNER_TEMP/queue-release-verification" --docker
+
+      - name: Show release acceptance evidence
+        if: always()
         run: |
-          unformatted="$(gofmt -l .)"
-          if [ -n "$unformatted" ]; then
-            echo "Unformatted Go files:"
-            echo "$unformatted"
-            exit 1
+          if [ -f "$RUNNER_TEMP/queue-release-verification/release_acceptance.json" ]; then
+            cat "$RUNNER_TEMP/queue-release-verification/release_acceptance.json"
           fi
-          go vet ./...
-
-      - name: Build CLI binaries
-        run: |
-          go build ./cmd/queue-api
-          go build ./cmd/queue-worker
-          go build ./cmd/queue-bench
-          go build ./cmd/queue-demo
-          rm -f queue-api queue-worker queue-bench queue-demo
-
-      - name: Run unit and PostgreSQL integration tests
-        run: |
-          go test -count=1 -v ./...
-          go test -count=1 -race ./...
-
-      - name: Run SQL and black-box process integration suites
-        run: |
-          ./tests/claim_integration.sh
-          ./tests/worker_smoke.sh
-          python3 -B tests/crash_recovery.py
-          go run ./cmd/queue-demo >/dev/null
-
-      - name: Run repeatable load benchmark verification
-        run: |
-          go run ./cmd/queue-bench --jobs 80 --duplicates 16 --producers 4 --workers 2 >/dev/null
-
-      - name: Verify production Dockerfile build
-        run: |
-          docker build -t durable-job-queue:ci-verify .
