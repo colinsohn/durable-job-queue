@@ -206,3 +206,38 @@ go run ./cmd/queue-demo --report reports/failure_recovery_demo.json
 ```
 
 `cmd/queue-demo` creates an isolated schema, applies `db/schema.sql`, `db/lease.sql`, and `db/failure.sql`, builds the `queue-worker` binary, submits a job over HTTP (`POST /jobs` with `Idempotency-Key: demo-crash-recovery-1`), starts two competing worker processes (`worker-A` and `worker-B`), witnesses a live heartbeat extension by `worker-A`, sends `SIGKILL` to `worker-A`, waits for real lease expiry and `worker-B`'s reclaim/completion, verifies that stale renewal/completion/failure writes using `worker-A`'s old token return `queue.ErrLeaseLost`, and prints the before-and-after job and attempt history (saved in [`reports/failure_recovery_demo.json`](reports/failure_recovery_demo.json) without exposing DSNs or raw claim tokens).
+
+## Fail-closed release acceptance
+
+`go test ./...` is useful for unit tests, but PostgreSQL integration tests skip
+when `QUEUE_TEST_DSN` is absent. A successful unit-only run is not full release
+verification. To run the release gate, provide an **explicit disposable PostgreSQL
+URL with schema privileges**, Go 1.23+, `psql`, Bash and Python 3.9+:
+
+```sh
+# Set QUEUE_TEST_DSN in your environment; do not put credentials in Git.
+python3 -B tests/verify_release.py --output /tmp/queue-release-check
+# Also require a production image build when Docker is available:
+python3 -B tests/verify_release.py --output /tmp/queue-release-with-container --docker
+```
+
+Output must be a new directory **outside the repository**. Existing evidence is
+never replaced. The gate checks database connectivity, formatting, vet, CLI builds,
+uncached normal/race tests, SQL competing claims, the SIGTERM smoke test, real
+SIGKILL recovery, the two-worker recovery demo, and the fixed 80-job load workload.
+It fails if any Go test skips or if an integration-test package has no passing
+tests. The existing harnesses create/drop their own isolated schemas; use a
+throwaway database, not production. The coordinator does not create a server or
+change database permissions.
+
+`release_acceptance.json` records source revision/dirty state, verifier checksum,
+tool versions, per-step outcomes, test counts, and SHA-256 hashes binding the three
+measured JSON artifacts. Connection strings are not printed or placed in that
+summary. Captured diagnostic logs remain private in the output directory; do not
+commit or share them without checking them for sensitive data. Binaries also stay
+outside the checkout. A failed check exits nonzero and preserves its evidence.
+Without `--docker`, the report explicitly says `container: not_requested`; this is
+not a deployment claim. CI requires `--docker` and prints the acceptance summary.
+
+The [December 6 release audit](RELEASE_ACCEPTANCE.md) maps the original acceptance
+criteria to runnable checks and documents the remaining operational limits.
